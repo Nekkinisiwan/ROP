@@ -14,6 +14,13 @@
     <!-- CSS Framework -->
     <script src="https://cdn.tailwindcss.com"></script>
     
+    <!-- SheetJS pour Excel - Version stable -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    
+    <!-- React - CDN alternatif plus stable -->
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    
     <style>
         body { 
             margin: 0; 
@@ -76,38 +83,66 @@
             from { transform: translateY(20px); opacity: 0; }
             to { transform: translateY(0); opacity: 1; }
         }
+        
+        .error-message {
+            background: #fee2e2;
+            color: #dc2626;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            margin: 1rem 0;
+            border: 1px solid #fca5a5;
+        }
     </style>
 </head>
 <body class="bg-gray-50 min-h-screen">
     <div id="app">
         <div class="flex items-center justify-center min-h-screen">
-            <div class="loading-spinner text-blue-600 text-4xl">⚡</div>
+            <div class="text-center">
+                <div class="loading-spinner text-blue-600 text-4xl mb-4">⚡</div>
+                <p class="text-gray-600">Chargement de l'application...</p>
+            </div>
         </div>
     </div>
 
-    <!-- SheetJS pour Excel -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <!-- React -->
-    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-
     <script>
-        const OpticalRoutePro = () => {
-            const [excelData, setExcelData] = React.useState(null);
-            const [searchTerm, setSearchTerm] = React.useState('');
-            const [searchResults, setSearchResults] = React.useState([]);
-            const [selectedRoute, setSelectedRoute] = React.useState(null);
-            const [suggestions, setSuggestions] = React.useState([]);
-            const [showSuggestions, setShowSuggestions] = React.useState(false);
-            const [isLoading, setIsLoading] = React.useState(false);
-            const [fileName, setFileName] = React.useState('');
+        // Vérification que React est chargé
+        if (typeof React === 'undefined') {
+            document.getElementById('app').innerHTML = `
+                <div class="error-message max-w-md mx-auto mt-20">
+                    <h2 class="font-bold text-lg mb-2">❌ Erreur de chargement</h2>
+                    <p>React n'a pas pu se charger. Vérifiez votre connexion internet.</p>
+                    <button onclick="location.reload()" class="mt-3 px-4 py-2 bg-blue-600 text-white rounded">
+                        🔄 Recharger
+                    </button>
+                </div>
+            `;
+        } else {
+            // Application principale
+            const OpticalRoutePro = () => {
+                const [excelData, setExcelData] = React.useState(null);
+                const [searchTerm, setSearchTerm] = React.useState('');
+                const [searchResults, setSearchResults] = React.useState([]);
+                const [selectedRoute, setSelectedRoute] = React.useState(null);
+                const [suggestions, setSuggestions] = React.useState([]);
+                const [showSuggestions, setShowSuggestions] = React.useState(false);
+                const [isLoading, setIsLoading] = React.useState(false);
+                const [fileName, setFileName] = React.useState('');
+                const [error, setError] = React.useState('');
 
-            // Charger fichier Excel
-            const handleFileUpload = (event) => {
-                const file = event.target.files[0];
-                if (file) {
+                // Charger fichier Excel
+                const handleFileUpload = (event) => {
+                    const file = event.target.files[0];
+                    if (!file) return;
+
+                    // Vérifier le type de fichier
+                    if (!file.name.match(/\.(xlsx|xls)$/)) {
+                        setError('Veuillez sélectionner un fichier Excel (.xlsx ou .xls)');
+                        return;
+                    }
+
                     setFileName(file.name);
                     setIsLoading(true);
+                    setError('');
                     
                     const reader = new FileReader();
                     reader.onload = (e) => {
@@ -118,318 +153,361 @@
                             const worksheet = workbook.Sheets[sheetName];
                             const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
                             
+                            if (jsonData.length === 0) {
+                                setError('Le fichier Excel semble vide');
+                                setIsLoading(false);
+                                return;
+                            }
+
                             setExcelData({
                                 headers: jsonData[0] || [],
                                 rows: jsonData.slice(1) || []
                             });
                             setIsLoading(false);
                         } catch (error) {
-                            console.error('Erreur lors du chargement du fichier:', error);
+                            console.error('Erreur:', error);
+                            setError('Erreur lors du chargement du fichier: ' + error.message);
                             setIsLoading(false);
                         }
                     };
+                    
+                    reader.onerror = () => {
+                        setError('Erreur lors de la lecture du fichier');
+                        setIsLoading(false);
+                    };
+                    
                     reader.readAsArrayBuffer(file);
-                }
-            };
-
-            // Recherche avec autocomplétion
-            React.useEffect(() => {
-                if (!excelData || !searchTerm.trim()) {
-                    setSuggestions([]);
-                    setSearchResults([]);
-                    setShowSuggestions(false);
-                    return;
-                }
-
-                const term = searchTerm.toLowerCase();
-                const allSuggestions = new Set();
-                const results = [];
-
-                excelData.rows.forEach((row, rowIndex) => {
-                    row.forEach((cell, colIndex) => {
-                        if (cell && cell.toString().toLowerCase().includes(term)) {
-                            const suggestion = cell.toString();
-                            allSuggestions.add(suggestion);
-                            
-                            results.push({
-                                rowIndex,
-                                columnIndex: colIndex,
-                                columnName: excelData.headers[colIndex] || `Col ${colIndex + 1}`,
-                                value: suggestion,
-                                fullRow: row
-                            });
-                        }
-                    });
-                });
-
-                setSuggestions(Array.from(allSuggestions).slice(0, 5));
-                setSearchResults(results);
-                setShowSuggestions(term.length > 1 && Array.from(allSuggestions).length > 0);
-            }, [searchTerm, excelData]);
-
-            // Extraire les segments de route
-            const extractRouteSegments = (row) => {
-                const tiroir = row[0];
-                const pos = row[1];
-                
-                const segments = [];
-                
-                // Segment 1 - colonnes 9-17
-                if (row[9]) {
-                    segments.push({
-                        id: 'segment1',
-                        title: 'Segment 1',
-                        cable: row[9],
-                        capacite: row[11],
-                        tube: row[12],
-                        fibre: row[13],
-                        boite: row[14],
-                        etat: row[17]
-                    });
-                }
-                
-                // Segment 2 - colonnes 18-26
-                if (row[18]) {
-                    segments.push({
-                        id: 'segment2',
-                        title: 'Segment 2',
-                        cable: row[18],
-                        capacite: row[20],
-                        tube: row[21],
-                        fibre: row[22],
-                        boite: row[23],
-                        etat: row[26]
-                    });
-                }
-
-                return {
-                    tiroir,
-                    pos,
-                    segments
                 };
-            };
 
-            // Couleur selon l'état
-            const getStatusColor = (etat) => {
-                switch(etat?.toUpperCase()) {
-                    case 'STOCKEE':
-                        return 'bg-green-100 text-green-800 border-green-200';
-                    case 'EN PASSAGE':
-                        return 'bg-blue-100 text-blue-800 border-blue-200';
-                    case 'EPISSUREE':
-                        return 'bg-orange-100 text-orange-800 border-orange-200';
-                    case 'OK':
-                        return 'bg-green-100 text-green-800 border-green-200';
-                    case 'NOK':
-                        return 'bg-red-100 text-red-800 border-red-200';
-                    default:
-                        return 'bg-gray-100 text-gray-700 border-gray-200';
-                }
-            };
+                // Recherche avec autocomplétion
+                React.useEffect(() => {
+                    if (!excelData || !searchTerm.trim()) {
+                        setSuggestions([]);
+                        setSearchResults([]);
+                        setShowSuggestions(false);
+                        return;
+                    }
 
-            return React.createElement('div', { className: 'min-h-screen bg-gray-50' },
-                // Header
-                React.createElement('header', { className: 'bg-white border-b border-gray-200 sticky top-0 z-50' },
-                    React.createElement('div', { className: 'max-w-7xl mx-auto px-4 py-4' },
-                        React.createElement('div', { className: 'flex items-center gap-3' },
-                            React.createElement('div', { 
-                                className: 'w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-lg'
-                            }, 'R'),
-                            React.createElement('div', null,
-                                React.createElement('h1', { className: 'text-xl font-bold text-gray-900' }, 'Route Optique Pro'),
-                                React.createElement('p', { className: 'text-sm text-gray-500' }, 'Analyse des infrastructures optiques')
+                    const term = searchTerm.toLowerCase();
+                    const allSuggestions = new Set();
+                    const results = [];
+
+                    excelData.rows.forEach((row, rowIndex) => {
+                        row.forEach((cell, colIndex) => {
+                            if (cell && cell.toString().toLowerCase().includes(term)) {
+                                const suggestion = cell.toString();
+                                allSuggestions.add(suggestion);
+                                
+                                results.push({
+                                    rowIndex,
+                                    columnIndex: colIndex,
+                                    columnName: excelData.headers[colIndex] || `Col ${colIndex + 1}`,
+                                    value: suggestion,
+                                    fullRow: row
+                                });
+                            }
+                        });
+                    });
+
+                    setSuggestions(Array.from(allSuggestions).slice(0, 5));
+                    setSearchResults(results);
+                    setShowSuggestions(term.length > 1 && Array.from(allSuggestions).length > 0);
+                }, [searchTerm, excelData]);
+
+                // Extraire les segments de route
+                const extractRouteSegments = (row) => {
+                    const tiroir = row[0];
+                    const pos = row[1];
+                    
+                    const segments = [];
+                    
+                    // Segment 1 - colonnes 9-17
+                    if (row[9]) {
+                        segments.push({
+                            id: 'segment1',
+                            title: 'Segment 1',
+                            cable: row[9],
+                            capacite: row[11],
+                            tube: row[12],
+                            fibre: row[13],
+                            boite: row[14],
+                            etat: row[17]
+                        });
+                    }
+                    
+                    // Segment 2 - colonnes 18-26
+                    if (row[18]) {
+                        segments.push({
+                            id: 'segment2',
+                            title: 'Segment 2',
+                            cable: row[18],
+                            capacite: row[20],
+                            tube: row[21],
+                            fibre: row[22],
+                            boite: row[23],
+                            etat: row[26]
+                        });
+                    }
+
+                    return {
+                        tiroir,
+                        pos,
+                        segments
+                    };
+                };
+
+                // Couleur selon l'état
+                const getStatusColor = (etat) => {
+                    if (!etat) return 'bg-gray-100 text-gray-700 border-gray-200';
+                    
+                    switch(etat.toString().toUpperCase()) {
+                        case 'STOCKEE':
+                            return 'bg-green-100 text-green-800 border-green-200';
+                        case 'EN PASSAGE':
+                            return 'bg-blue-100 text-blue-800 border-blue-200';
+                        case 'EPISSUREE':
+                            return 'bg-orange-100 text-orange-800 border-orange-200';
+                        case 'OK':
+                            return 'bg-green-100 text-green-800 border-green-200';
+                        case 'NOK':
+                            return 'bg-red-100 text-red-800 border-red-200';
+                        default:
+                            return 'bg-gray-100 text-gray-700 border-gray-200';
+                    }
+                };
+
+                return React.createElement('div', { className: 'min-h-screen bg-gray-50' },
+                    // Header
+                    React.createElement('header', { className: 'bg-white border-b border-gray-200 sticky top-0 z-50' },
+                        React.createElement('div', { className: 'max-w-7xl mx-auto px-4 py-4' },
+                            React.createElement('div', { className: 'flex items-center gap-3' },
+                                React.createElement('div', { 
+                                    className: 'w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-lg'
+                                }, 'R'),
+                                React.createElement('div', null,
+                                    React.createElement('h1', { className: 'text-xl font-bold text-gray-900' }, 'Route Optique Pro'),
+                                    React.createElement('p', { className: 'text-sm text-gray-500' }, 'Analyse des infrastructures optiques')
+                                )
                             )
                         )
-                    )
-                ),
+                    ),
 
-                React.createElement('main', { className: 'max-w-7xl mx-auto px-4 py-6 space-y-6' },
-                    // Upload de fichier
-                    !excelData && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6' },
-                        React.createElement('h2', { className: 'text-lg font-semibold text-gray-900 mb-4' }, 
-                            '📊 Charger le fichier Excel'
+                    React.createElement('main', { className: 'max-w-7xl mx-auto px-4 py-6 space-y-6' },
+                        // Message d'erreur
+                        error && React.createElement('div', { className: 'error-message' },
+                            React.createElement('h3', { className: 'font-bold mb-2' }, '❌ Erreur'),
+                            React.createElement('p', null, error),
+                            React.createElement('button', {
+                                onClick: () => setError(''),
+                                className: 'mt-2 px-3 py-1 bg-red-600 text-white rounded text-sm hover:bg-red-700'
+                            }, 'Fermer')
                         ),
-                        React.createElement('div', { 
-                            className: 'file-drop-zone border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-blue-400 hover:bg-blue-50 transition-colors'
-                        },
-                            React.createElement('input', {
-                                type: 'file',
-                                accept: '.xlsx,.xls',
-                                onChange: handleFileUpload,
-                                className: 'hidden',
-                                id: 'file-upload'
-                            }),
-                            React.createElement('label', {
-                                htmlFor: 'file-upload',
-                                className: 'cursor-pointer'
+
+                        // Upload de fichier
+                        !excelData && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6' },
+                            React.createElement('h2', { className: 'text-lg font-semibold text-gray-900 mb-4' }, 
+                                '📊 Charger le fichier Excel'
+                            ),
+                            React.createElement('div', { 
+                                className: 'file-drop-zone border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-blue-400 hover:bg-blue-50 transition-colors'
                             },
-                                React.createElement('div', { className: 'space-y-3' },
-                                    React.createElement('div', { className: 'text-4xl' }, '📄'),
-                                    React.createElement('div', null,
-                                        React.createElement('p', { className: 'text-lg font-medium text-gray-700' }, 
-                                            'Cliquez pour sélectionner un fichier Excel'
-                                        ),
-                                        React.createElement('p', { className: 'text-sm text-gray-500 mt-1' }, 
-                                            'Formats supportés: .xlsx, .xls'
+                                React.createElement('input', {
+                                    type: 'file',
+                                    accept: '.xlsx,.xls',
+                                    onChange: handleFileUpload,
+                                    className: 'hidden',
+                                    id: 'file-upload'
+                                }),
+                                React.createElement('label', {
+                                    htmlFor: 'file-upload',
+                                    className: 'cursor-pointer'
+                                },
+                                    React.createElement('div', { className: 'space-y-3' },
+                                        React.createElement('div', { className: 'text-4xl' }, '📄'),
+                                        React.createElement('div', null,
+                                            React.createElement('p', { className: 'text-lg font-medium text-gray-700' }, 
+                                                'Cliquez pour sélectionner un fichier Excel'
+                                            ),
+                                            React.createElement('p', { className: 'text-sm text-gray-500 mt-1' }, 
+                                                'Formats supportés: .xlsx, .xls'
+                                            )
                                         )
                                     )
                                 )
                             )
-                        )
-                    ),
-
-                    // Interface de recherche
-                    excelData && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6' },
-                        React.createElement('div', { className: 'flex justify-between items-center mb-4' },
-                            React.createElement('h2', { className: 'text-lg font-semibold text-gray-900' }, 
-                                '🔍 Recherche'
-                            ),
-                            React.createElement('div', { className: 'text-sm text-gray-500' },
-                                `📁 ${fileName} • ${excelData.rows.length} lignes`
-                            )
                         ),
 
-                        React.createElement('div', { className: 'relative' },
-                            React.createElement('input', {
-                                type: 'text',
-                                placeholder: 'Saisir un code, référence, ou identifiant...',
-                                value: searchTerm,
-                                onChange: (e) => setSearchTerm(e.target.value),
-                                onFocus: () => setShowSuggestions(suggestions.length > 0),
-                                onBlur: () => setTimeout(() => setShowSuggestions(false), 200),
-                                className: 'mobile-input w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none'
-                            }),
-
-                            // Suggestions d'autocomplétion
-                            showSuggestions && suggestions.length > 0 && React.createElement('div', {
-                                className: 'autocomplete-dropdown absolute top-full left-0 right-0 bg-white border border-gray-200 rounded-lg mt-1 z-10'
-                            },
-                                suggestions.map((suggestion, index) =>
-                                    React.createElement('button', {
-                                        key: index,
-                                        onClick: () => {
-                                            setSearchTerm(suggestion);
-                                            setShowSuggestions(false);
-                                        },
-                                        className: 'w-full px-4 py-2 text-left hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg'
-                                    },
-                                        React.createElement('span', { className: 'font-mono text-sm' }, suggestion)
-                                    )
+                        // Interface de recherche
+                        excelData && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6' },
+                            React.createElement('div', { className: 'flex justify-between items-center mb-4' },
+                                React.createElement('h2', { className: 'text-lg font-semibold text-gray-900' }, 
+                                    '🔍 Recherche'
+                                ),
+                                React.createElement('div', { className: 'text-sm text-gray-500' },
+                                    `📁 ${fileName} • ${excelData.rows.length} lignes`
                                 )
-                            )
-                        )
-                    ),
+                            ),
 
-                    // Résultats de recherche
-                    searchResults.length > 0 && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6 slide-up' },
-                        React.createElement('h3', { className: 'text-lg font-semibold text-gray-900 mb-4' },
-                            `📋 ${searchResults.length} résultat${searchResults.length > 1 ? 's' : ''} trouvé${searchResults.length > 1 ? 's' : ''}`
-                        ),
+                            React.createElement('div', { className: 'relative' },
+                                React.createElement('input', {
+                                    type: 'text',
+                                    placeholder: 'Saisir un code, référence, ou identifiant...',
+                                    value: searchTerm,
+                                    onChange: (e) => setSearchTerm(e.target.value),
+                                    onFocus: () => setShowSuggestions(suggestions.length > 0),
+                                    onBlur: () => setTimeout(() => setShowSuggestions(false), 200),
+                                    className: 'mobile-input w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none'
+                                }),
 
-                        React.createElement('div', { className: 'space-y-3' },
-                            searchResults.map((result, index) =>
-                                React.createElement('div', {
-                                    key: index,
-                                    className: 'border border-gray-200 rounded-lg p-4 hover:border-blue-300 cursor-pointer transition-colors'
+                                // Suggestions d'autocomplétion
+                                showSuggestions && suggestions.length > 0 && React.createElement('div', {
+                                    className: 'autocomplete-dropdown absolute top-full left-0 right-0 bg-white border border-gray-200 rounded-lg mt-1 z-10'
                                 },
-                                    React.createElement('div', { className: 'flex justify-between items-start mb-2' },
-                                        React.createElement('div', null,
-                                            React.createElement('span', { className: 'text-sm font-medium text-gray-600' },
-                                                `Ligne ${result.rowIndex + 2} • ${result.columnName}`
-                                            ),
-                                            React.createElement('div', { className: 'font-mono text-sm bg-gray-100 inline-block px-2 py-1 rounded mt-1' },
-                                                result.value
-                                            )
-                                        ),
+                                    suggestions.map((suggestion, index) =>
                                         React.createElement('button', {
-                                            onClick: () => setSelectedRoute(extractRouteSegments(result.fullRow)),
-                                            className: 'px-3 py-1 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 transition-colors'
-                                        }, 'Voir la route')
+                                            key: index,
+                                            onClick: () => {
+                                                setSearchTerm(suggestion);
+                                                setShowSuggestions(false);
+                                            },
+                                            className: 'w-full px-4 py-2 text-left hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg'
+                                        },
+                                            React.createElement('span', { className: 'font-mono text-sm' }, suggestion)
+                                        )
                                     )
                                 )
                             )
-                        )
-                    ),
-
-                    // Visualisation de la route
-                    selectedRoute && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6 slide-up' },
-                        React.createElement('div', { className: 'flex justify-between items-center mb-6' },
-                            React.createElement('h3', { className: 'text-lg font-semibold text-gray-900' },
-                                `🗺️ Route: ${selectedRoute.tiroir} / Position ${selectedRoute.pos}`
-                            ),
-                            React.createElement('button', {
-                                onClick: () => setSelectedRoute(null),
-                                className: 'p-2 text-gray-400 hover:text-gray-600 transition-colors'
-                            }, '✕')
                         ),
 
-                        React.createElement('div', { className: 'space-y-4' },
-                            selectedRoute.segments.map((segment, index) =>
-                                React.createElement('div', {
-                                    key: segment.id,
-                                    className: 'segment-card border border-gray-200 rounded-lg p-4'
-                                },
-                                    React.createElement('div', { className: 'flex items-center gap-2 mb-3' },
-                                        React.createElement('div', { 
-                                            className: 'w-8 h-8 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-sm font-bold'
-                                        }, index + 1),
-                                        React.createElement('h4', { className: 'font-semibold text-gray-900' }, segment.title),
-                                        segment.etat && React.createElement('span', {
-                                            className: `status-badge ${getStatusColor(segment.etat)}`
-                                        }, segment.etat)
-                                    ),
+                        // Résultats de recherche
+                        searchResults.length > 0 && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6 slide-up' },
+                            React.createElement('h3', { className: 'text-lg font-semibold text-gray-900 mb-4' },
+                                `📋 ${searchResults.length} résultat${searchResults.length > 1 ? 's' : ''} trouvé${searchResults.length > 1 ? 's' : ''}`
+                            ),
 
-                                    React.createElement('div', { className: 'grid grid-cols-2 md:grid-cols-3 gap-3' },
-                                        [
-                                            { label: 'Câble', value: segment.cable, icon: '🔌' },
-                                            { label: 'Capacité', value: segment.capacite, icon: '📊' },
-                                            { label: 'Tube', value: segment.tube, icon: '🔧' },
-                                            { label: 'Fibre', value: segment.fibre, icon: '💡' },
-                                            { label: 'Boîte', value: segment.boite, icon: '📦' }
-                                        ].map(item => 
-                                            item.value && React.createElement('div', {
-                                                key: item.label,
-                                                className: 'bg-gray-50 rounded-md p-3'
-                                            },
-                                                React.createElement('div', { className: 'text-xs text-gray-500 mb-1 flex items-center gap-1' },
-                                                    React.createElement('span', null, item.icon),
-                                                    item.label
+                            React.createElement('div', { className: 'space-y-3' },
+                                searchResults.slice(0, 20).map((result, index) =>
+                                    React.createElement('div', {
+                                        key: index,
+                                        className: 'border border-gray-200 rounded-lg p-4 hover:border-blue-300 cursor-pointer transition-colors'
+                                    },
+                                        React.createElement('div', { className: 'flex justify-between items-start mb-2' },
+                                            React.createElement('div', null,
+                                                React.createElement('span', { className: 'text-sm font-medium text-gray-600' },
+                                                    `Ligne ${result.rowIndex + 2} • ${result.columnName}`
                                                 ),
-                                                React.createElement('div', { className: 'font-mono text-sm font-medium text-gray-900' },
-                                                    item.value
+                                                React.createElement('div', { className: 'font-mono text-sm bg-gray-100 inline-block px-2 py-1 rounded mt-1' },
+                                                    result.value
+                                                )
+                                            ),
+                                            React.createElement('button', {
+                                                onClick: () => setSelectedRoute(extractRouteSegments(result.fullRow)),
+                                                className: 'px-3 py-1 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 transition-colors'
+                                            }, 'Voir la route')
+                                        )
+                                    )
+                                ),
+                                searchResults.length > 20 && React.createElement('p', { className: 'text-center text-gray-500 text-sm py-2' },
+                                    `... et ${searchResults.length - 20} autres résultats`
+                                )
+                            )
+                        ),
+
+                        // Visualisation de la route
+                        selectedRoute && React.createElement('div', { className: 'bg-white rounded-xl border border-gray-200 p-6 slide-up' },
+                            React.createElement('div', { className: 'flex justify-between items-center mb-6' },
+                                React.createElement('h3', { className: 'text-lg font-semibold text-gray-900' },
+                                    `🗺️ Route: ${selectedRoute.tiroir || 'N/A'} / Position ${selectedRoute.pos || 'N/A'}`
+                                ),
+                                React.createElement('button', {
+                                    onClick: () => setSelectedRoute(null),
+                                    className: 'p-2 text-gray-400 hover:text-gray-600 transition-colors'
+                                }, '✕')
+                            ),
+
+                            selectedRoute.segments.length === 0 ? 
+                                React.createElement('p', { className: 'text-gray-500 text-center py-8' }, 'Aucun segment trouvé pour cette route') :
+                                React.createElement('div', { className: 'space-y-4' },
+                                    selectedRoute.segments.map((segment, index) =>
+                                        React.createElement('div', {
+                                            key: segment.id,
+                                            className: 'segment-card border border-gray-200 rounded-lg p-4'
+                                        },
+                                            React.createElement('div', { className: 'flex items-center gap-2 mb-3' },
+                                                React.createElement('div', { 
+                                                    className: 'w-8 h-8 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-sm font-bold'
+                                                }, index + 1),
+                                                React.createElement('h4', { className: 'font-semibold text-gray-900' }, segment.title),
+                                                segment.etat && React.createElement('span', {
+                                                    className: `status-badge ${getStatusColor(segment.etat)}`
+                                                }, segment.etat)
+                                            ),
+
+                                            React.createElement('div', { className: 'grid grid-cols-2 md:grid-cols-3 gap-3' },
+                                                [
+                                                    { label: 'Câble', value: segment.cable, icon: '🔌' },
+                                                    { label: 'Capacité', value: segment.capacite, icon: '📊' },
+                                                    { label: 'Tube', value: segment.tube, icon: '🔧' },
+                                                    { label: 'Fibre', value: segment.fibre, icon: '💡' },
+                                                    { label: 'Boîte', value: segment.boite, icon: '📦' }
+                                                ].map(item => 
+                                                    item.value && React.createElement('div', {
+                                                        key: item.label,
+                                                        className: 'bg-gray-50 rounded-md p-3'
+                                                    },
+                                                        React.createElement('div', { className: 'text-xs text-gray-500 mb-1 flex items-center gap-1' },
+                                                            React.createElement('span', null, item.icon),
+                                                            item.label
+                                                        ),
+                                                        React.createElement('div', { className: 'font-mono text-sm font-medium text-gray-900' },
+                                                            item.value
+                                                        )
+                                                    )
                                                 )
                                             )
                                         )
                                     )
                                 )
-                            )
+                        ),
+
+                        // État vide
+                        excelData && searchResults.length === 0 && searchTerm && React.createElement('div', { 
+                            className: 'text-center py-12'
+                        },
+                            React.createElement('div', { className: 'text-4xl mb-4' }, '🔍'),
+                            React.createElement('p', { className: 'text-gray-500' }, 'Aucun résultat trouvé pour votre recherche'),
+                            React.createElement('p', { className: 'text-gray-400 text-sm mt-2' }, 'Essayez un autre terme de recherche')
                         )
                     ),
 
-                    // État vide
-                    excelData && searchResults.length === 0 && searchTerm && React.createElement('div', { 
-                        className: 'text-center py-12'
+                    // Loading
+                    isLoading && React.createElement('div', { 
+                        className: 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50'
                     },
-                        React.createElement('div', { className: 'text-4xl mb-4' }, '🔍'),
-                        React.createElement('p', { className: 'text-gray-500' }, 'Aucun résultat trouvé pour votre recherche')
+                        React.createElement('div', { className: 'bg-white rounded-lg p-6 flex items-center gap-3' },
+                            React.createElement('div', { className: 'loading-spinner text-blue-600 text-xl' }, '⚡'),
+                            React.createElement('span', { className: 'text-gray-700' }, 'Chargement du fichier...')
+                        )
                     )
-                ),
+                );
+            };
 
-                // Loading
-                isLoading && React.createElement('div', { 
-                    className: 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50'
-                },
-                    React.createElement('div', { className: 'bg-white rounded-lg p-6 flex items-center gap-3' },
-                        React.createElement('div', { className: 'loading-spinner text-blue-600 text-xl' }, '⚡'),
-                        React.createElement('span', { className: 'text-gray-700' }, 'Chargement du fichier...')
-                    )
-                )
-            );
-        };
-
-        // Initialisation
-        const { useState, useEffect } = React;
-        ReactDOM.render(React.createElement(OpticalRoutePro), document.getElementById('app'));
+            // Initialisation avec gestion d'erreur
+            try {
+                const { useState, useEffect } = React;
+                ReactDOM.render(React.createElement(OpticalRoutePro), document.getElementById('app'));
+            } catch (error) {
+                document.getElementById('app').innerHTML = `
+                    <div class="error-message max-w-md mx-auto mt-20">
+                        <h2 class="font-bold text-lg mb-2">❌ Erreur d'initialisation</h2>
+                        <p>L'application n'a pas pu démarrer: ${error.message}</p>
+                        <button onclick="location.reload()" class="mt-3 px-4 py-2 bg-blue-600 text-white rounded">
+                            🔄 Recharger
+                        </button>
+                    </div>
+                `;
+            }
+        }
     </script>
 </body>
 </html>
